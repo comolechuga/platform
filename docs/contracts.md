@@ -92,7 +92,7 @@ Not managed by Terraform:
 | GitHub org | `comolechuga` (id `362752032`) |
 | Only CI actor | `gchaperon` (id `21991723`) |
 | Terraform | `>= 1.9` (CI pins 1.15.x); providers `hashicorp/google ~> 7.0`, `auth0/auth0 ~> 1.63` |
-| Runtime | `api`: Python 3.14, FastAPI. `web`, `mcp`: Node.js 24, TypeScript, ESM |
+| Runtime | `api`: Python 3.14, FastAPI. `mcp`: Python 3.14, FastMCP. `web`: Node.js 24, TypeScript, React |
 
 ## 4. Hosts and routing
 
@@ -288,7 +288,9 @@ Responses:
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`.
   This is the one deliberate difference from the FastAPI tutorial, which
   uses 401. RFC 6750 reserves 401 for a missing or invalid token.
-- **Token on a public route:** ignored.
+- **Token on a public route:** `GET /v1/cities` ignores it. `GET
+  /v1/prices` verifies it when present (an invalid one is `401`, and no
+  scope is needed), so the request log records who searched.
 
 CORS: allow origins `https://comolechuga.cl` and `http://localhost:5173`,
 headers `authorization, content-type`, methods `GET, POST`; expose
@@ -298,7 +300,7 @@ headers `authorization, content-type`, methods `GET, POST`; expose
 |---|---|---|---|
 | `GET /healthz` | public | — | `200 {"status": "ok"}` |
 | `GET /v1/cities` | public | — | `200 ["Santiago", ...]` |
-| `GET /v1/prices?city=<name>` | public | `city` (required) resolves ignoring case, accents and extra spaces | `200 Prices`. An unknown city returns `404`, and `detail` lists the supported cities. Without `city`: `422` |
+| `GET /v1/prices?city=<name>` | public, optional token | `city` (required) resolves ignoring case, accents and extra spaces | `200 Prices`. An unknown city returns `404`, and `detail` lists the supported cities. Without `city`: `422` |
 | `GET /v1/orders?status=<status>` | `orders:read` | optional `status` ∈ `pending,shipped,delivered` | `200 [Order, ...]`, newest first, only the caller's orders (at most 50). An invalid `status` returns `422` |
 | `GET /v1/orders/{order_id}` | `orders:read` | — | `200 Order`. Another user's or a missing order returns `404` |
 | `POST /v1/orders` | `orders:write` | `{"city": string 1..100, "variety": Variety, "quantity": int 1..50, "address": string 5..200}` | `201 Order`. Invalid input returns `422`, and an unknown city returns `404` (the only `404` of this route) |
@@ -340,20 +342,36 @@ Firestore at `users/{sub}/orders/{id}`, with the same snake_case fields.
 
 ## 9. MCP contract (`https://mcp.comolechuga.cl/mcp`)
 
-Same tools, names and schemas as the archived `public-chatgpt-app` server:
-`get_lettuce_prices` (noauth), `create_lettuce_order` (`orders:write`),
-`list_lettuce_orders` (`orders:read`), and `whoami` (oauth2, no scope). The
-MCP keeps its auth design. It has two challenge modes (`AUTH_CHALLENGE_MODE`):
-`chatgpt` in production and `mcp-spec` locally. It also keeps RFC 9728
-metadata at `/.well-known/oauth-protected-resource/mcp` and the strict `/mcp`
-path. See `public-chatgpt-app/docs/authentication.md`.
+A FastMCP server
+([decision 15](decisions.md#15-the-mcp-server-requires-sign-in-for-everything)).
+It holds no data: every tool calls the API as the signed-in user.
 
-The difference is that the MCP holds no data. Each tool calls the API:
+Sign-in is required for the whole endpoint, the same way for every client:
 
-- `get_lettuce_prices` calls `GET /v1/prices` without a token.
-- Protected tools exchange the caller's token through OBO and call the API.
-  The exchange is a `POST https://comolechuga-dev.us.auth0.com/oauth/token`
-  (JSON) with:
+- Every request needs an Auth0 token with `aud =
+  https://mcp.comolechuga.cl/mcp` and both scopes, `orders:read` and
+  `orders:write`.
+- No token is `401` with `WWW-Authenticate: Bearer resource_metadata=...`;
+  an invalid token is `401 invalid_token`; missing scopes are `403
+  insufficient_scope`.
+- RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp`, with
+  `scopes_supported = [orders:read, orders:write]`.
+- No per-tool `securitySchemes` and no client-specific challenges. In
+  ChatGPT the app uses the auth method "OAuth".
+- Transport: stateless Streamable HTTP, `POST /mcp` with JSON responses.
+
+| Tool | API call | OBO scope | Result |
+|---|---|---|---|
+| `get_lettuce_prices(city)` | `GET /v1/prices?city=` | `orders:read` | `Prices` |
+| `list_lettuce_orders(status?)` | `GET /v1/orders?status=` | `orders:read` | `{"result": [Order, ...]}` |
+| `create_lettuce_order(city, variety, quantity 1..50, address 5..200)` | `POST /v1/orders` | `orders:write` | `Order` |
+| `whoami()` | none | — | `{"id": <sub>}` |
+
+Tools return the API's types (§8) as they are, as structured content.
+
+On-Behalf-Of exchange, never token passthrough:
+
+- `POST https://comolechuga-dev.us.auth0.com/oauth/token` (JSON) with:
   - `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
   - `subject_token_type=urn:ietf:params:oauth:token-type:access_token`
   - `requested_token_type=urn:ietf:params:oauth:token-type:access_token`
@@ -362,25 +380,17 @@ The difference is that the MCP holds no data. Each tool calls the API:
   - `client_id` and `client_secret` (from Secret Manager, through the
     Cloud Run env)
 - Exchanged tokens are cached in memory per `(sub, scope)` until 60 s before
-  `exp`.
-- API `401` or `403` responses map to the same tool challenge as a missing
-  scope.
-- The MCP maps the API's snake_case responses to its own camelCase tool
-  schemas (`unitPrice`, `createdBy.clientId`, ...), which are unchanged.
-- API `404` from `GET /v1/prices` or `POST /v1/orders` is the unknown city
-  tool error. API `422` from `POST /v1/orders` is "the order was not
-  accepted", with the validation `detail`.
-- Failure classification (learned in implementation):
-  - **Sign-in challenge** (the user must re-link): API `401`/`403`, or an
-    exchange refused because of the subject token (`400`, for example
-    "Failed to verify access token").
-  - **Plain "unavailable" tool error** (server-side problem, re-linking
-    would not help): a token endpoint `401 access_denied`, which Auth0
-    returns for wrong OBO client credentials, `5xx`, network errors, or
-    missing OBO configuration.
-- In `mcp-spec` mode, a refusal that happens after dispatch (exchange or API)
-  is a tool error, not HTTP 401/403, because the HTTP response has already
-  started.
+  `exp`. The price tool shares the read token, so the API can record who
+  searched.
+
+Failures are tool errors (`isError: true`):
+
+| Cause | Message |
+|---|---|
+| Exchange refused with a 4xx other than 401, or API `401`/`403` (the cached token is dropped) | Sign in again |
+| Token endpoint `401` (wrong OBO client credentials), `5xx`, network error, OBO not configured | Unavailable |
+| API `404` from `GET /v1/prices` or `POST /v1/orders` | Unknown city, with the supported cities |
+| API `422` from `POST /v1/orders` | The order was not accepted, with the validation `detail` |
 
 ## 10. Repository conventions
 

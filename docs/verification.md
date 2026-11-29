@@ -70,6 +70,24 @@ Swagger UI sign-in ([decision 14](decisions.md#14-swagger-ui-can-sign-in-and-cal
 The last row is the first production check of a missing scope (`403
 insufficient_scope`) with a real token. Before, only unit tests covered it.
 
+### MCP server in FastMCP (local, against the production API)
+
+On 2026-11-29 at 22:35, the FastMCP server ran locally and the MCP Inspector
+CLI called it, with no client-specific setup:
+
+- The first call got `401` with `resource_metadata`. The Inspector read the
+  metadata, registered itself in Auth0 (dynamic client `tpc_…`), signed in and
+  received a token with `orders:read orders:write`.
+- `get_lettuce_prices`, `list_lettuce_orders` and `whoami` succeeded. An unknown
+  city returned the tool error with the city list.
+- The API logged `GET /v1/prices` and `GET /v1/orders` with `client_id` = the
+  local OBO client and `actor_chain` ending at the Inspector's client. This
+  shows that searches are now attributed to the user.
+
+After the deploy, the production endpoint returns the metadata, and a request
+without ChatGPT's client certificate gets `403`. ChatGPT itself was not tested
+yet.
+
 ## 4. Other checks
 
 - **Web:**
@@ -99,8 +117,9 @@ insufficient_scope`) with a real token. Before, only unit tests covered it.
   granted). For the same reason it never triggered. It is covered by unit
   tests only. The API's own 403 for a missing scope was verified from
   Swagger UI (section 3).
-- **The MCP against the FastAPI API.** The MCP maps the new response format,
-  but the ChatGPT flow was not repeated after the rewrite.
+- **ChatGPT against the FastMCP server.** It was verified locally with the MCP
+  Inspector only. The ChatGPT app has to be switched to the auth method
+  "OAuth" first.
 - **Long web sessions with refresh token rotation.** Only the first 15 minutes
   of a session were exercised.
 - **OpenAI domain verification** (`/.well-known/openai-apps-challenge`). The

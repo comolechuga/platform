@@ -87,6 +87,9 @@ without a declared grant gets no token for the API.
 
 ## 4. Two challenge mechanisms for sign-in and step-up
 
+*Superseded by [decision 15](#15-the-mcp-server-requires-sign-in-for-everything). Kept
+for the record; the code is at the `poc-v1-typescript` tag.*
+
 **Context.** ChatGPT's per-tool account linking is triggered by a tool error
 carrying `_meta["mcp/www_authenticate"]` (HTTP 200). The MCP specification
 uses HTTP 401/403 with a `WWW-Authenticate` header. One response cannot carry
@@ -295,3 +298,39 @@ without copying tokens by hand.
   labels them **Documentación de la API**.
 - Upgrading Swagger UI or ReDoc means downloading the files again and checking
   their npm integrity (`api/app/static/README.md`).
+
+## 15. The MCP server requires sign-in for everything
+
+**Context.** The first MCP server (TypeScript, decision 4) had a public price
+tool and linked the account only on the first protected tool. That needed two
+challenge mechanisms, ChatGPT's tool-result challenge and the MCP
+specification's HTTP 401, a mode switch between them, and per-tool
+`securitySchemes`. Decision 11 showed that it bought little: ChatGPT requests
+every scope at the first sign-in anyway.
+
+FastMCP authorizes the whole server. Its per-component rules hide a component
+when a check fails instead of answering with a challenge, so it has no simple
+way to keep public tools next to protected ones.
+
+**Choice.**
+- The MCP server is rewritten in FastMCP (Python), with `RemoteAuthProvider`
+  and a `JWTVerifier` for Auth0.
+- Every request needs a token with both scopes. FastMCP answers with the
+  specification's 401 and 403 and serves the RFC 9728 metadata.
+- There is no client-specific code. ChatGPT (auth method "OAuth") and the MCP
+  Inspector sign in exactly the same way, so local testing with the Inspector
+  exercises the production flow.
+- Tools return the API's types as they are, without a second schema.
+- The price search is still public in the API. The MCP calls it with the
+  user's exchanged token, so the API records who searched from ChatGPT.
+
+**Consequences.**
+- About half of the MCP code is gone: the challenge modes, the tool-result
+  challenge and the per-tool access table.
+- A ChatGPT user links the account when connecting the app, before the first
+  tool call. Prices cannot be tried anonymously in ChatGPT, although they still
+  can on the website.
+- A downstream refusal (exchange or API) cannot become an HTTP challenge once
+  the MCP message is being handled, so it is a tool error asking to sign in
+  again. With both scopes required up front, it should not occur.
+- Step-up (decision 11's open question) no longer applies to the MCP.
