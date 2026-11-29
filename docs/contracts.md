@@ -116,8 +116,9 @@ Cloud Run services must use:
   this.
 - The exact service names `api` and `mcp`, in `us-central1`. The NEGs refer to
   them by name and return 503 until the service exists.
-- `deletion_protection = false`, `min_instance_count = 0`,
-  `max_instance_count = 2`, cpu `1`, memory `512Mi`, `cpu_idle = true`.
+- `deletion_protection = false`, `min_instance_count = 1` (one warm instance),
+  `max_instance_count = 2`, cpu `1`, memory `512Mi`, `cpu_idle = true` (CPU
+  only during requests, so the idle instance is billed at the lower rate).
 
 ### 4.1 MCP edge: only ChatGPT may connect
 
