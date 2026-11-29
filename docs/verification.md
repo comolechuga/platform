@@ -24,7 +24,9 @@ app (auth method "OAuth + No auth") to list and create orders.
 | 19:09:31 | ChatGPT lists orders again; no new exchange (cached token) | API, Auth0 |
 
 Firestore (database `api-…`) held two orders under the same `google-oauth2|…`
-user:
+user. The field names are those of the first, Express API; the FastAPI
+rewrite ([decision 13](decisions.md#13-the-api-follows-fastapis-defaults))
+uses `created_by.client_id` and `created_by.actor`.
 
 | Order | Total (CLP) | `createdBy.clientId` | `createdBy.actor` |
 |---|---|---|---|

@@ -92,7 +92,7 @@ Not managed by Terraform:
 | GitHub org | `comolechuga` (id `362752032`) |
 | Only CI actor | `gchaperon` (id `21991723`) |
 | Terraform | `>= 1.9` (CI pins 1.15.x); providers `hashicorp/google ~> 7.0`, `auth0/auth0 ~> 1.63` |
-| Runtime | Node.js 24, TypeScript, ESM |
+| Runtime | `api`: Python 3.14, FastAPI. `web`, `mcp`: Node.js 24, TypeScript, ESM |
 
 ## 4. Hosts and routing
 
@@ -250,35 +250,51 @@ scope a tool needs in each exchange.
 
 ## 8. API contract (`https://api.comolechuga.cl`)
 
-JSON over HTTPS. Errors use `application/json` with body
-`{ "error": "<code>", "message": "<human text>" }`.
+JSON over HTTPS. The API is a FastAPI application and keeps FastAPI's
+defaults, so its documentation reads like the FastAPI docs
+([decision 13](decisions.md#13-the-api-follows-fastapis-defaults)):
+
+- Fields are snake_case, and responses are the resource itself, without
+  envelopes.
+- Errors are `{"detail": "<human text>"}`. Invalid input (body, query or
+  path) is `422` with FastAPI's list form:
+  `{"detail": [{"type", "loc", "msg", "input", ...}]}`.
+- Clients branch on the HTTP status, never on the text of `detail`.
+- The generated OpenAPI 3.1 document is at `GET /openapi.json`, with
+  Swagger UI at `/docs` and ReDoc at `/redoc` (all public).
 
 Authentication: `Authorization: Bearer <JWT>`. The API verifies:
 
 - signature, with JWKS from `${issuer}.well-known/jwks.json` and RS256 only;
 - `iss` is the Auth0 issuer;
 - `aud` contains `https://api.comolechuga.cl`;
-- `exp`;
-- the required scope, read from the space-separated `scope` claim.
+- `exp` and `sub` are present, and `exp` has not passed;
+- the route's scopes, read from the space-separated `scope` claim.
 
-- Missing or invalid token on a protected route: `401`, with
-  `WWW-Authenticate: Bearer realm="api", error="invalid_token"`. The `error`
-  parameter is omitted when there is no token at all.
-- Missing scope: `403`, with
+Responses:
+
+- **Missing, malformed or invalid token on a protected route:** `401` with
+  `WWW-Authenticate: Bearer`. The body is `{"detail": "Not authenticated"}`
+  without a token, or `{"detail": "Could not validate credentials"}` when the
+  token is invalid.
+- **Missing scope:** `403` with
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`.
-- A token on a public route is ignored.
+  This is the one deliberate difference from the FastAPI tutorial, which
+  uses 401. RFC 6750 reserves 401 for a missing or invalid token.
+- **Token on a public route:** ignored.
 
 CORS: allow origins `https://comolechuga.cl` and `http://localhost:5173`,
-headers `authorization, content-type`, methods `GET, POST, OPTIONS`.
+headers `authorization, content-type`, methods `GET, POST`; expose
+`WWW-Authenticate`.
 
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
-| `GET /healthz` | public | — | `200 {"status":"ok"}` |
-| `GET /v1/cities` | public | — | `200 {"cities": ["Santiago", ...]}` |
-| `GET /v1/prices?city=<name>` | public | `city` resolves ignoring case, accents and extra spaces | `200 Prices`. Unknown city returns `404 {"error":"unknown_city"}`, and the message lists the supported cities |
-| `GET /v1/orders?status=<status>` | `orders:read` | optional `status` ∈ `pending,shipped,delivered` | `200 {"orders": [Order...]}`, newest first, only the caller's orders |
-| `GET /v1/orders/{id}` | `orders:read` | — | `200 {"order": Order}`. Another user's or a missing order returns `404 {"error":"not_found"}` |
-| `POST /v1/orders` | `orders:write` | `{"city": string, "variety": Variety, "quantity": int 1..50, "address": string 5..200}` | `201 {"order": Order}`. Validation errors return `400 {"error":"invalid_request"}`, and an unknown city returns `404 unknown_city` |
+| `GET /healthz` | public | — | `200 {"status": "ok"}` |
+| `GET /v1/cities` | public | — | `200 ["Santiago", ...]` |
+| `GET /v1/prices?city=<name>` | public | `city` (required) resolves ignoring case, accents and extra spaces | `200 Prices`. An unknown city returns `404`, and `detail` lists the supported cities. Without `city`: `422` |
+| `GET /v1/orders?status=<status>` | `orders:read` | optional `status` ∈ `pending,shipped,delivered` | `200 [Order, ...]`, newest first, only the caller's orders (at most 50). An invalid `status` returns `422` |
+| `GET /v1/orders/{order_id}` | `orders:read` | — | `200 Order`. Another user's or a missing order returns `404` |
+| `POST /v1/orders` | `orders:write` | `{"city": string 1..100, "variety": Variety, "quantity": int 1..50, "address": string 5..200}` | `201 Order`. Invalid input returns `422`, and an unknown city returns `404` (the only `404` of this route) |
 
 Types:
 
@@ -289,35 +305,31 @@ type OrderStatus = "pending" | "shipped" | "delivered";
 interface Prices {
   city: string;               // canonical city name
   currency: "CLP";
-  prices: { variety: Variety; unitPrice: number }[]; // unit price in CLP
+  prices: { variety: Variety; unit_price: number }[]; // unit price in CLP
 }
 
 interface Order {
   id: string;
-  city: string;
+  city: string;               // canonical city name
   variety: Variety;
   quantity: number;
   address: string;
-  unitPrice: number;
-  shippingFee: number;        // 2990 CLP
-  total: number;              // unitPrice * quantity + shippingFee
+  unit_price: number;
+  shipping_fee: number;       // 2990 CLP
+  total: number;              // unit_price * quantity + shipping_fee
   currency: "CLP";
   status: OrderStatus;        // derived from age: pending → shipped (5 min) → delivered (30 min)
-  createdAt: string;          // ISO 8601
-  createdBy: {
-    clientId: string;         // token client_id (azp): the SPA or the MCP OBO client
-    actor?: string;           // act.act.sub when present: the original client (e.g. ChatGPT)
+  created_at: string;         // ISO 8601, UTC
+  created_by: {
+    client_id: string;        // token client_id (azp): the SPA or the MCP OBO client
+    actor: string | null;     // act.act.sub when present: the original client (e.g. ChatGPT)
   };
 }
 ```
 
-Pricing, cities and order lifecycle reuse the mock logic in
-`public-chatgpt-app/server/src/prices.ts` and `orders.ts`, which is
-deterministic. Orders are stored in Firestore at
-`users/{sub}/orders/{id}`.
-
-The API also publishes this contract as OpenAPI 3.1 at `GET /openapi.json`
-(public).
+Prices, cities and the order lifecycle are deterministic mocks.
+`api/tests/reference_prices.json` pins every price. Orders are stored in
+Firestore at `users/{sub}/orders/{id}`, with the same snake_case fields.
 
 ## 9. MCP contract (`https://mcp.comolechuga.cl/mcp`)
 
@@ -346,6 +358,11 @@ The difference is that the MCP holds no data. Each tool calls the API:
   `exp`.
 - API `401` or `403` responses map to the same tool challenge as a missing
   scope.
+- The MCP maps the API's snake_case responses to its own camelCase tool
+  schemas (`unitPrice`, `createdBy.clientId`, ...), which are unchanged.
+- API `404` from `GET /v1/prices` or `POST /v1/orders` is the unknown city
+  tool error. API `422` from `POST /v1/orders` is "the order was not
+  accepted", with the validation `detail`.
 - Failure classification (learned in implementation):
   - **Sign-in challenge** (the user must re-link): API `401`/`403`, or an
     exchange refused because of the subject token (`400`, for example
@@ -365,7 +382,7 @@ The difference is that the MCP holds no data. Each tool calls the API:
   code, comments, docs and commits are in English.
 - Commits end with the `Co-Authored-By` trailer used in this project.
 - Every service has unit tests that run in CI before deploy, and a local
-  development setup (`docker compose` or `npm run dev`) documented in its
+  development setup (`docker compose`, `npm run dev` or `fastapi dev`) documented in its
   README.
 
 ## 11. Rollout order

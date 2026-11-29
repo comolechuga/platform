@@ -62,7 +62,7 @@ plan) confirmed that:
   client, and `act: { sub: <MCP>, act: { sub: <original client> } }`.
 
 **Consequences.**
-- The API sees which channel acted (`createdBy.clientId` / `createdBy.actor`)
+- The API sees which channel acted (`created_by.client_id` / `created_by.actor`)
   without any custom header.
 - Each MCP resource server needs a Custom API client (`app_type =
   resource_server`) with a client secret, stored in Secret Manager, and a
@@ -229,3 +229,37 @@ Security Policy.
 **Why.** Silent authentication with an iframe needs third-party cookies on
 the Auth0 domain, which browsers block, and an in-memory cache would force a
 sign-in on every reload. A custom Auth0 domain would allow the iframe path.
+
+## 13. The API follows FastAPI's defaults
+
+**Context.** The first API was written in Express. Its error format
+(`{"error": "<code>", "message": ...}`), camelCase fields, response
+envelopes and hand-written OpenAPI were all custom conventions, and every
+reader had to learn them.
+
+**Choice.** The API was rewritten in FastAPI, and it keeps FastAPI's
+documented defaults even where that changed the contract:
+- Errors are `{"detail": ...}`, and invalid input is `422` with Pydantic's
+  error list. Clients branch on the status code, not on an error code.
+- Fields are snake_case, and responses carry no envelopes.
+- OpenAPI, `/docs` and `/redoc` are generated.
+- Scopes are declared with `Security(get_current_user, scopes=[...])`, and
+  tests replace dependencies with `app.dependency_overrides`.
+- Endpoints are plain `def`. FastAPI runs them in its threadpool, so the
+  synchronous Firestore client and PyJWT's JWKS fetch never block the event
+  loop.
+
+There are two deliberate deviations:
+- A missing scope is **403** `insufficient_scope`, as RFC 6750 requires. The
+  FastAPI tutorial answers 401 there.
+- A small middleware writes one JSON log line per request with `sub`,
+  `client_id` and the `act` chain ([verification](verification.md) relies on
+  it).
+
+**Consequences.**
+- Anyone who knows the FastAPI documentation can read the API without
+  learning local conventions.
+- The web app and the MCP had to change at the same time, and the existing
+  orders were deleted (the data is invented).
+- The MCP's tools keep their camelCase schemas: the MCP maps the API's fields,
+  so ChatGPT saw no change.
