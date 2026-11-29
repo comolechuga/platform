@@ -1,0 +1,86 @@
+# Verification
+
+This page records what was verified in production on 2026-11-29 and what was
+not. The evidence comes from Cloud Run logs (`api`, `mcp`), Auth0 tenant logs
+and Firestore. All times are UTC.
+
+## 1. Two channels, one API, one user
+
+A person signed in on the web app, created an order, then used the ChatGPT
+app (auth method "OAuth + No auth") to list and create orders.
+
+| Time | Event | Source |
+|---|---|---|
+| 19:03:09 | Login on the SPA (`comolechuga-web`, Google) | Auth0 |
+| 19:03:10 | Code exchange; token for `aud=https://api.comolechuga.cl` | Auth0 |
+| 19:03:27 | `POST /v1/orders` 201: `client_id` = SPA, no `act` | API |
+| 19:07:27 | ChatGPT connects to the MCP; public tool works without sign-in | MCP |
+| 19:08:10 | Login by ChatGPT (`requested_client_id` = `https://chatgpt.com/oauth/client.json`) | Auth0 |
+| 19:08:13 | Code exchange; token for `aud=https://mcp.comolechuga.cl/mcp` | Auth0 |
+| 19:08:21 | OBO exchange by `comolechuga-mcp-obo` for the API | Auth0 |
+| 19:08:22 | `GET /v1/orders` 200: `client_id` = MCP OBO client, `act` chain ends at `https://chatgpt.com/oauth/client.json` | API |
+| 19:08:55 | OBO exchange (write scope) and `POST /v1/orders` 201 from ChatGPT | Auth0, API |
+| 19:09:03 | The web app lists both orders | API |
+| 19:09:31 | ChatGPT lists orders again; no new exchange (cached token) | API, Auth0 |
+
+Firestore (database `api-…`) held two orders under the same `google-oauth2|…`
+user:
+
+| Order | Total (CLP) | `createdBy.clientId` | `createdBy.actor` |
+|---|---|---|---|
+| Santiago, costina × 3 | 6,590 = 1,200 × 3 + 2,990 | SPA | — |
+| Santiago, morada × 3 | 7,010 = 1,340 × 3 + 2,990 | MCP OBO client | `https://chatgpt.com/oauth/client.json` |
+
+This confirms that:
+- The same API serves both channels with the same rules.
+- The ChatGPT token never reaches the API.
+- The API knows which channel acted from the token alone.
+- ChatGPT links the account only when a protected tool is first used.
+
+## 2. Mutual TLS on the MCP
+
+| Time | Check | Result |
+|---|---|---|
+| 19:50:24 | Request through the new MCP edge with forged `X-Client-Cert-Present: true`, `…-Chain-Verified: true` and the expected SAN header | The MCP saw `no_certificate`: the load balancer overwrote the forged headers |
+| 19:54:47, 19:55:12 | ChatGPT tool calls in `observe` mode | `allowed: true, reason: chatgpt` (chain verified, SAN `mtls.prod.connectors.openai.com`) |
+| after the switch to `enforce` | `curl` and MCP Inspector `tools/list` / `tools/call` | HTTP 403 "This MCP server only accepts connections from ChatGPT" |
+| after the switch to `enforce` | `GET /.well-known/oauth-protected-resource/mcp` without a certificate | 200 (exempt) |
+| 20:00:37 to 20:02:51 | ChatGPT: prices, then the user's orders, in `enforce` mode | Every request `allowed: true, reason: chatgpt`; API `GET /v1/prices` and `GET /v1/orders` 200 through OBO |
+| 20:01:00 | Browser request to `/favicon.ico` on the MCP host | 403 `no_certificate` |
+
+The DNS cutover to the dedicated edge happened after both new certificates
+were ACTIVE. The web, the API and the `www` redirect kept serving throughout.
+
+## 3. Other checks
+
+- **Web:**
+  - Cache headers: `index.html` is `no-cache`, and hashed assets are
+    `immutable`.
+  - SPA deep links load the app.
+  - `www` redirects to the apex.
+  - The Auth0 authorize URL is well formed, and a foreign `redirect_uri` is
+    rejected.
+- **API:**
+  - Public routes work.
+  - A missing or invalid token gets 401 with `WWW-Authenticate`.
+  - A CORS preflight from the web origin succeeds.
+  - The Cloud Run `run.app` URL is not reachable from the internet.
+- **MCP:** `tools/list` shows the four tools with the expected
+  `securitySchemes`. `/` and `/mcp/` return 404, and `GET /mcp` returns 405.
+- **CI:** the identity pool rejects any other organization or actor by design.
+  Every apply after the bootstrap ran in GitHub Actions.
+
+## 4. Not verified
+
+- **Scope narrowing in OBO.** It is unknown whether Auth0 refuses an exchange
+  for `orders:write` when the subject token carries only `orders:read`.
+  ChatGPT requests all advertised scopes at sign-in, so the case did not
+  occur, and Auth0 logs do not record exchanged scopes.
+- **Step-up in ChatGPT** (a protected tool needing a scope the user has not
+  granted). For the same reason it never triggered. It is covered by unit
+  tests only.
+- **Long web sessions with refresh token rotation.** Only the first 15 minutes
+  of a session were exercised.
+- **OpenAI domain verification** (`/.well-known/openai-apps-challenge`). The
+  path is exempt from mTLS but serves nothing, because the app was not
+  submitted to the directory.

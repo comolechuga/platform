@@ -5,13 +5,18 @@ This document is the agreement between the four repositories of the
 be built independently as long as it honours these contracts. Change this file
 first, then the code.
 
-The PoC mirrors an airline exposing its capabilities to agentic surfaces:
+The PoC shows an application with an existing API and web frontend exposing
+the same capabilities to an agentic surface (ChatGPT) through an MCP server,
+with three access levels:
 
-| Lettuce PoC | Airline equivalent | Auth |
-|---|---|---|
-| Search prices by city | Search flights | Public |
-| List my orders | View my bookings | Signed in |
-| Create an order | Book a flight | Signed in |
+| Capability | Auth |
+|---|---|
+| Search prices by city | Public |
+| List my orders | Signed in (`orders:read`) |
+| Create an order | Signed in (`orders:write`) |
+
+Design rationale: [decisions.md](decisions.md). Verified behaviour:
+[verification.md](verification.md).
 
 ## 1. Architecture
 
