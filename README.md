@@ -29,9 +29,10 @@ who owns what, the shared constants, the API contract and the CI model.
   service account.
 - **Service accounts:** the runtime service accounts `run-api` and `run-mcp`,
   with their roles.
-- **Edge:** a global external Application Load Balancer with a static IP, one
-  managed certificate, the web bucket with CDN, serverless NEGs for `api` and
-  `mcp`, and HTTP→HTTPS and `www`→apex redirects.
+- **Edge:** a shared global external Application Load Balancer for the web
+  bucket (with CDN) and `api`, with HTTP→HTTPS and `www`→apex redirects. A
+  dedicated MCP edge (`mcp_edge.tf`) uses mutual TLS against OpenAI's client
+  CA, so only ChatGPT can reach the MCP. See contract section 4.1.
 - **DNS:** `A` records for `comolechuga.cl`, `www`, `api` and `mcp` in the
   existing Cloud DNS zone.
 - **Auth0 tenant:** the tenant flags (CIMD, DCR, RFC 8707 `resource`), the
@@ -69,7 +70,8 @@ from a laptop with the owner's credentials:
 
    ```sh
    gcloud services enable compute.googleapis.com sts.googleapis.com \
-     secretmanager.googleapis.com iamcredentials.googleapis.com --project lettuce-mcp
+     secretmanager.googleapis.com iamcredentials.googleapis.com \
+     certificatemanager.googleapis.com networksecurity.googleapis.com --project lettuce-mcp
    ```
 
 2. Move the org policy, the Auth0 tenant and the Auth0 connections out of the

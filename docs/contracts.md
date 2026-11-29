@@ -32,9 +32,10 @@ Browser ─▶ web: SPA at comolechuga.cl   │                          │
 ChatGPT ─▶ Bearer aud=https://mcp.comolechuga.cl/mcp ─▶ mcp ───────┘
 ```
 
-All public traffic enters through one global external Application Load
-Balancer owned by `platform`. Cloud Run services accept traffic only from the
-load balancer.
+All public traffic enters through global external Application Load Balancers
+owned by `platform`: a shared edge for the web and the API, and a dedicated
+edge with mutual TLS for the MCP (section 4.1). Cloud Run services accept
+traffic only from the load balancer.
 
 Principles:
 
@@ -90,15 +91,16 @@ Not managed by Terraform:
 
 ## 4. Hosts and routing
 
-All hosts resolve (A record) to the load balancer's global IP. One Google-managed
-certificate covers every host. HTTP redirects to HTTPS.
+`comolechuga.cl`, `www` and `api` resolve to the shared edge IP, with one
+Google-managed certificate. `mcp` resolves to the MCP edge IP, with a
+Certificate Manager certificate (DNS authorization). HTTP redirects to HTTPS.
 
 | Host | Backend | Owner of backend |
 |---|---|---|
 | `comolechuga.cl` | Backend bucket (web bucket, Cloud CDN) | `web` uploads content |
 | `www.comolechuga.cl` | Redirect 301 to `https://comolechuga.cl` | — |
 | `api.comolechuga.cl` | Serverless NEG → Cloud Run `api` | `api` |
-| `mcp.comolechuga.cl` | Serverless NEG → Cloud Run `mcp` | `mcp` |
+| `mcp.comolechuga.cl` | **Dedicated MCP edge** (own IP, mTLS) → serverless NEG → Cloud Run `mcp` | `mcp` |
 
 Cloud Run services must use:
 
@@ -111,6 +113,33 @@ Cloud Run services must use:
   them by name and return 503 until the service exists.
 - `deletion_protection = false`, `min_instance_count = 0`,
   `max_instance_count = 2`, cpu `1`, memory `512Mi`, `cpu_idle = true`.
+
+### 4.1 MCP edge: only ChatGPT may connect
+
+ChatGPT presents an OpenAI-managed client certificate
+([docs](https://developers.openai.com/plugins/build/auth)). The production MCP
+accepts nothing else:
+
+- The MCP edge's server TLS policy requests a client certificate and validates
+  the chain against the trust config `openai-connectors`, which holds OpenAI's
+  root and connectors intermediate CA (`platform/infra/mtls/*.pem`). The mode
+  is `ALLOW_INVALID_OR_MISSING_CLIENT_CERT`, because the load balancer cannot
+  check the leaf SAN and the discovery paths must stay public.
+- The `mcp` backend service adds `X-Client-Cert-Present`,
+  `X-Client-Cert-Chain-Verified`, `X-Client-Cert-Error` and
+  `X-Client-Cert-Dnsname-Sans`. The load balancer overwrites client-sent
+  headers with these names (verified: forged headers arrive as
+  `present=false`).
+- The MCP enforces `chain verified` **and** a SAN dnsName
+  `mtls.prod.connectors.openai.com` (`MTLS_MODE=enforce`). Anything else gets
+  `403`. Two paths are exempt: `/.well-known/openai-apps-challenge`, because
+  OpenAI's domain verification does not present a certificate, and the
+  protected resource metadata.
+- Consequence: the production MCP cannot be debugged with other clients
+  (MCP Inspector, curl). Use logs. A development environment would instead
+  rely on a separate Auth0 tenant restricted to internal identities.
+- If OpenAI rotates its CAs, update the PEM files. The load balancer does not
+  check revocation.
 
 The web bucket serves `index.html` as the main page and as the not-found page,
 so SPA routes work (they return status 404 with the app shell; acceptable for
