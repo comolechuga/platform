@@ -80,6 +80,10 @@ resource "google_compute_backend_service" "run" {
   backend {
     group = google_compute_region_network_endpoint_group.run[each.key].id
   }
+
+  # mTLS verdict from the MCP edge (mcp_edge.tf). The load balancer overwrites
+  # client-sent headers with the same names, so the backend can trust them.
+  custom_request_headers = each.key == "mcp" ? local.mtls_request_headers : null
 }
 
 # --- Routing --------------------------------------------------------------
@@ -149,10 +153,35 @@ resource "google_compute_managed_ssl_certificate" "edge" {
   }
 }
 
+# Certificate for the shared edge only (without the MCP host). It is attached
+# next to the previous certificate until it is ACTIVE, then the previous one is
+# removed, so web and api never serve without a valid certificate.
+resource "random_id" "certificate_main" {
+  byte_length = 2
+  keepers = {
+    domains = join(",", sort(values(local.main_hosts)))
+  }
+}
+
+resource "google_compute_managed_ssl_certificate" "main" {
+  name = "edge-main-${random_id.certificate_main.hex}"
+
+  managed {
+    domains = sort(values(local.main_hosts))
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 resource "google_compute_target_https_proxy" "edge" {
-  name             = "edge-https"
-  url_map          = google_compute_url_map.https.id
-  ssl_certificates = [google_compute_managed_ssl_certificate.edge.id]
+  name    = "edge-https"
+  url_map = google_compute_url_map.https.id
+  ssl_certificates = [
+    google_compute_managed_ssl_certificate.main.id,
+    google_compute_managed_ssl_certificate.edge.id,
+  ]
 }
 
 resource "google_compute_global_forwarding_rule" "https" {

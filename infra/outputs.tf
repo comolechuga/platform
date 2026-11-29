@@ -52,3 +52,7 @@ output "terraform_ci_client_secret" {
   value     = auth0_client_credentials.terraform_ci.client_secret
   sensitive = true
 }
+
+output "mcp_load_balancer_ip" {
+  value = google_compute_global_address.mcp.address
+}
