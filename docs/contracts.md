@@ -1,0 +1,337 @@
+# comolechuga PoC: contracts
+
+This document is the agreement between the four repositories of the
+[comolechuga](https://github.com/comolechuga) organization. Each repository can
+be built independently as long as it honours these contracts. Change this file
+first, then the code.
+
+The PoC mirrors an airline exposing its capabilities to agentic surfaces:
+
+| Lettuce PoC | Airline equivalent | Auth |
+|---|---|---|
+| Search prices by city | Search flights | Public |
+| List my orders | View my bookings | Signed in |
+| Create an order | Book a flight | Signed in |
+
+## 1. Architecture
+
+```
+                              Auth0 tenant comolechuga-dev
+                ┌────────────────────┴─────────────────────────────┐
+   login + PKCE │                 login (CIMD)       OBO token exchange
+                │                       │                  (RFC 8693)
+Browser ─▶ web: SPA at comolechuga.cl   │                          │
+                │  Bearer aud=https://api.comolechuga.cl           │
+                ▼                       │                          │
+          ┌──────────────────────────┐  │                          │
+          │ api: api.comolechuga.cl  │◀─┼── Bearer aud=api ────────┤
+          │  prices (public)         │  │                          │
+          │  orders (orders:*)       │  │                          │
+          └──────────────────────────┘  │                          │
+                ▲                                                  │
+ChatGPT ─▶ Bearer aud=https://mcp.comolechuga.cl/mcp ─▶ mcp ───────┘
+```
+
+All public traffic enters through one global external Application Load
+Balancer owned by `platform`. Cloud Run services accept traffic only from the
+load balancer.
+
+Principles:
+
+- **Each API validates tokens itself.** There is no network trust, no identity
+  headers and no user lookup service. The user is the token's `sub`.
+- **The API owns authorization.** That covers scopes and resource ownership:
+  a user only ever sees their own orders. Clients (web, mcp) are not trusted to
+  filter.
+- **No token passthrough.** The MCP never forwards the ChatGPT token. It
+  exchanges it for an API token through Auth0 On-Behalf-Of (OBO) token
+  exchange, which was verified on this tenant on 2026-11-29.
+- **Consumers request access.** A client's grant to an API lives in the
+  client's repository, not in the API's repository.
+- **Dependencies point one way.** Services depend on `platform`, never the
+  reverse. Services read platform data from its Terraform remote state.
+
+## 2. Repositories and ownership
+
+| Repo | Owns |
+|---|---|
+| `platform` | Org policy override; Workload Identity Federation; CI and runtime service accounts and their IAM; Artifact Registry; Auth0 tenant settings, connections and the CI machine-to-machine client; load balancer, certificate, static IP, web bucket, serverless NEGs; DNS records for the PoC hosts |
+| `api` | Cloud Run service `api`; Firestore database; Auth0 resource server `https://api.comolechuga.cl` and its scopes |
+| `web` | SPA build and upload to the web bucket; Auth0 SPA client and its grant to the API |
+| `mcp` | Cloud Run service `mcp`; Auth0 resource server `https://mcp.comolechuga.cl/mcp`, its default third-party grant, the OBO Custom API client, its grant to the API, and its secret in Secret Manager |
+
+Not managed by Terraform:
+
+- The GitHub organization and repositories (managed by hand with `gh`).
+- The Terraform state bucket `lettuce-mcp-tfstate`. It is the single bootstrap
+  resource.
+- The Cloud DNS zone `comolechuga-cl` (project `public-dns-257375`), its
+  `NS`/`SOA`, and the Google Workspace records: `MX`, apex `TXT` (SPF and site
+  verification), `_dmarc`, `google._domainkey`. A full `terraform destroy` of
+  every repository must leave email working.
+- Enabled GCP APIs. They are enabled by hand with `gcloud services enable`.
+
+## 3. Shared constants
+
+| Name | Value |
+|---|---|
+| GCP project | `lettuce-mcp` (number `1087378544843`) |
+| Region | `us-central1` (single region for everything regional) |
+| GCP organization | `802695778170` |
+| DNS project / zone | `public-dns-257375` / `comolechuga-cl` |
+| Terraform state bucket | `lettuce-mcp-tfstate`, prefix = repository name (`platform`, `api`, `web`, `mcp`) |
+| Auth0 tenant domain | `comolechuga-dev.us.auth0.com` |
+| Auth0 issuer | `https://comolechuga-dev.us.auth0.com/` (trailing slash) |
+| Auth0 Management API audience | `https://comolechuga-dev.us.auth0.com/api/v2/` |
+| GitHub org | `comolechuga` (id `362752032`) |
+| Only CI actor | `gchaperon` (id `21991723`) |
+| Terraform | `>= 1.9` (CI pins 1.15.x); providers `hashicorp/google ~> 7.0`, `auth0/auth0 ~> 1.63` |
+| Runtime | Node.js 24, TypeScript, ESM |
+
+## 4. Hosts and routing
+
+All hosts resolve (A record) to the load balancer's global IP. One Google-managed
+certificate covers every host. HTTP redirects to HTTPS.
+
+| Host | Backend | Owner of backend |
+|---|---|---|
+| `comolechuga.cl` | Backend bucket (web bucket, Cloud CDN) | `web` uploads content |
+| `www.comolechuga.cl` | Redirect 301 to `https://comolechuga.cl` | — |
+| `api.comolechuga.cl` | Serverless NEG → Cloud Run `api` | `api` |
+| `mcp.comolechuga.cl` | Serverless NEG → Cloud Run `mcp` | `mcp` |
+
+Cloud Run services must use:
+
+- `ingress = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"`. The run.app URL is
+  not reachable from the internet.
+- `roles/run.invoker` for `allUsers`. The load balancer sends no Google
+  identity; protection is OAuth. The org policy override in `platform` allows
+  this.
+- The exact service names `api` and `mcp`, in `us-central1`. The NEGs refer to
+  them by name and return 503 until the service exists.
+- `deletion_protection = false`, `min_instance_count = 0`,
+  `max_instance_count = 2`, cpu `1`, memory `512Mi`, `cpu_idle = true`.
+
+The web bucket serves `index.html` as the main page and as the not-found page,
+so SPA routes work (they return status 404 with the app shell; acceptable for
+the PoC).
+
+## 5. Platform outputs
+
+Services read these with:
+
+```hcl
+data "terraform_remote_state" "platform" {
+  backend = "gcs"
+  config = {
+    bucket = "lettuce-mcp-tfstate"
+    prefix = "platform"
+  }
+}
+```
+
+| Output | Example | Used by |
+|---|---|---|
+| `project_id` | `lettuce-mcp` | all |
+| `region` | `us-central1` | all |
+| `auth0_domain` | `comolechuga-dev.us.auth0.com` | all |
+| `auth0_issuer` | `https://comolechuga-dev.us.auth0.com/` | api, mcp, web |
+| `artifact_registry` | `us-central1-docker.pkg.dev/lettuce-mcp/services` | api, mcp |
+| `runtime_service_accounts` | `{ api = "run-api@…", mcp = "run-mcp@…" }` | api, mcp |
+| `web_bucket` | `comolechuga-web-xxxxxx` | web |
+| `hosts` | `{ web = "comolechuga.cl", api = "api.comolechuga.cl", mcp = "mcp.comolechuga.cl" }` | all |
+| `load_balancer_ip` | `34.x.x.x` | info |
+
+Runtime service accounts are created by `platform`, which also grants their
+project roles. `run-api` gets `roles/datastore.user`, and
+`run-mcp` gets `roles/secretmanager.secretAccessor`. Services only reference
+them, so service CI never needs IAM admin rights.
+
+## 6. CI and deployment
+
+- Every repository commits straight to `main`. There are no pull requests and
+  no approvals.
+- `.github/workflows/deploy.yml` runs on every push to `main` (plus
+  `workflow_dispatch`). It runs tests, then builds and pushes the image
+  (api, mcp), then runs `terraform apply -auto-approve` in `infra/`. The
+  latest commit on `main` is what runs in production.
+- Authentication uses Workload Identity Federation, with no keys. These values
+  are not secrets and are hardcoded in the workflows:
+
+| Value | |
+|---|---|
+| Workload identity provider | `projects/1087378544843/locations/global/workloadIdentityPools/github/providers/github` |
+| CI service account | `ci-<repo>@lettuce-mcp.iam.gserviceaccount.com` (`ci-platform`, `ci-api`, `ci-web`, `ci-mcp`) |
+
+- The provider only accepts tokens where
+  `repository_owner_id == "362752032"` (org comolechuga) **and**
+  `actor_id == "21991723"` (gchaperon). Each CI service account can only be
+  impersonated by its own repository
+  (`attribute.repository == "comolechuga/<repo>"`).
+- Auth0 credentials for Terraform come from GitHub Actions secrets
+  `AUTH0_CLIENT_ID` and `AUTH0_CLIENT_SECRET` (client `terraform-ci`). Pass them
+  as the provider's environment variables, together with
+  `AUTH0_DOMAIN=comolechuga-dev.us.auth0.com`. Locally, the provider uses the
+  Auth0 CLI session. Declare it like this:
+
+  ```hcl
+  provider "auth0" {
+    domain    = "comolechuga-dev.us.auth0.com"
+    cli_login = var.auth0_cli_login # default false; true for local plans
+  }
+  ```
+- The google provider uses `billing_project = "lettuce-mcp"` and
+  `user_project_override = true`.
+- **Applies happen only in CI.** Locally, run only `terraform plan` (with
+  `-var auth0_cli_login=true` and the current image) and read-only commands.
+- Images: `us-central1-docker.pkg.dev/lettuce-mcp/services/<service>:<git sha>`.
+  Terraform receives `-var image=<repo>@sha256:<digest>`.
+
+CI service account permissions:
+
+| SA | Roles |
+|---|---|
+| `ci-platform` | `roles/owner` on `lettuce-mcp` (Terraform); `roles/dns.admin` on `public-dns-257375` and `roles/orgpolicy.policyAdmin` on the organization (granted by hand at bootstrap) |
+| `ci-api`, `ci-mcp` | `roles/run.admin`, `roles/artifactregistry.writer`, `roles/serviceusage.serviceUsageConsumer`; `roles/iam.serviceAccountUser` on its runtime SA. `ci-api` also gets `roles/datastore.owner`. `ci-mcp` also gets `roles/secretmanager.admin` |
+| `ci-web` | `roles/storage.objectAdmin` on the web bucket; `roles/serviceusage.serviceUsageConsumer` |
+| all service CIs | `roles/storage.objectViewer` on the state bucket (reads platform outputs); `roles/storage.objectAdmin` on their own state prefix only (IAM condition) |
+
+Note: every CI can read every state, and state holds secrets such as Auth0
+client secrets. This is acceptable because only gchaperon can trigger CI.
+
+## 7. Auth0 model
+
+| Auth0 object | Owner | Notes |
+|---|---|---|
+| Tenant flags: CIMD + dynamic CIMD registration, DCR, `resource_parameter_profile = compatibility` | platform | Needed by ChatGPT and MCP Inspector |
+| Connections `google-oauth2`, `Username-Password-Authentication` (domain connections) | platform | Third-party clients can only use domain connections |
+| Client `terraform-ci` (M2M to Management API) | platform | Secret goes into GitHub Actions secrets of all four repos |
+| Resource server `https://api.comolechuga.cl` | api | Scopes `orders:read`, `orders:write`. RS256, `token_dialect = rfc9068_profile`, `token_lifetime = 900`, `skip_consent_for_verifiable_first_party_clients = true`, `subject_type_authorization { user = require_client_grant, client = deny_all }` |
+| SPA client `comolechuga-web` + user grant to the API (`orders:read orders:write`) | web | First-party, `app_type = spa`, PKCE, callbacks/logout/web origins `https://comolechuga.cl` and `http://localhost:5173`, refresh token rotation |
+| Resource server `https://mcp.comolechuga.cl/mcp` (+ `http://localhost:8080/mcp` for local dev) | mcp | Same scopes, `token_lifetime = 3600`, `allow_offline_access = true`, consent shown to third parties, default grant `default_for = third_party_clients` |
+| Custom API client `comolechuga-mcp-obo` (`app_type = resource_server`, `resource_server_identifier = https://mcp.comolechuga.cl/mcp`, `token_exchange.allow_any_profile_of_type = ["on_behalf_of_token_exchange"]`, `token_endpoint_auth_method = client_secret_post`) + user grant to the API (`orders:read orders:write`) | mcp | Secret stored in Secret Manager secret `mcp-obo-client-secret` |
+
+Scopes are the same strings on the API and the MCP. The MCP requests only the
+scope a tool needs in each exchange.
+
+## 8. API contract (`https://api.comolechuga.cl`)
+
+JSON over HTTPS. Errors use `application/json` with body
+`{ "error": "<code>", "message": "<human text>" }`.
+
+Authentication: `Authorization: Bearer <JWT>`. The API verifies:
+
+- signature, with JWKS from `${issuer}.well-known/jwks.json` and RS256 only;
+- `iss` is the Auth0 issuer;
+- `aud` contains `https://api.comolechuga.cl`;
+- `exp`;
+- the required scope, read from the space-separated `scope` claim.
+
+- Missing or invalid token on a protected route: `401`, with
+  `WWW-Authenticate: Bearer realm="api", error="invalid_token"`. The `error`
+  parameter is omitted when there is no token at all.
+- Missing scope: `403`, with
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`.
+- A token on a public route is ignored.
+
+CORS: allow origins `https://comolechuga.cl` and `http://localhost:5173`,
+headers `authorization, content-type`, methods `GET, POST, OPTIONS`.
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `GET /healthz` | public | — | `200 {"status":"ok"}` |
+| `GET /v1/cities` | public | — | `200 {"cities": ["Santiago", ...]}` |
+| `GET /v1/prices?city=<name>` | public | `city` resolves ignoring case, accents and extra spaces | `200 Prices`. Unknown city returns `404 {"error":"unknown_city"}`, and the message lists the supported cities |
+| `GET /v1/orders?status=<status>` | `orders:read` | optional `status` ∈ `pending,shipped,delivered` | `200 {"orders": [Order...]}`, newest first, only the caller's orders |
+| `GET /v1/orders/{id}` | `orders:read` | — | `200 {"order": Order}`. Another user's or a missing order returns `404 {"error":"not_found"}` |
+| `POST /v1/orders` | `orders:write` | `{"city": string, "variety": Variety, "quantity": int 1..50, "address": string 5..200}` | `201 {"order": Order}`. Validation errors return `400 {"error":"invalid_request"}`, and an unknown city returns `404 unknown_city` |
+
+Types:
+
+```ts
+type Variety = "escarola" | "costina" | "hidroponica" | "morada";
+type OrderStatus = "pending" | "shipped" | "delivered";
+
+interface Prices {
+  city: string;               // canonical city name
+  currency: "CLP";
+  prices: { variety: Variety; unitPrice: number }[]; // unit price in CLP
+}
+
+interface Order {
+  id: string;
+  city: string;
+  variety: Variety;
+  quantity: number;
+  address: string;
+  unitPrice: number;
+  shippingFee: number;        // 2990 CLP
+  total: number;              // unitPrice * quantity + shippingFee
+  currency: "CLP";
+  status: OrderStatus;        // derived from age: pending → shipped (5 min) → delivered (30 min)
+  createdAt: string;          // ISO 8601
+  createdBy: {
+    clientId: string;         // token client_id (azp): the SPA or the MCP OBO client
+    actor?: string;           // act.act.sub when present: the original client (e.g. ChatGPT)
+  };
+}
+```
+
+Pricing, cities and order lifecycle reuse the mock logic in
+`public-chatgpt-app/server/src/prices.ts` and `orders.ts`, which is
+deterministic. Orders are stored in Firestore at
+`users/{sub}/orders/{id}`.
+
+The API also publishes this contract as OpenAPI 3.1 at `GET /openapi.json`
+(public).
+
+## 9. MCP contract (`https://mcp.comolechuga.cl/mcp`)
+
+Same tools, names and schemas as the archived `public-chatgpt-app` server:
+`get_lettuce_prices` (noauth), `create_lettuce_order` (`orders:write`),
+`list_lettuce_orders` (`orders:read`), and `whoami` (oauth2, no scope). The
+MCP keeps its auth design. It has two challenge modes (`AUTH_CHALLENGE_MODE`):
+`chatgpt` in production and `mcp-spec` locally. It also keeps RFC 9728
+metadata at `/.well-known/oauth-protected-resource/mcp` and the strict `/mcp`
+path. See `public-chatgpt-app/docs/authentication.md`.
+
+The difference is that the MCP holds no data. Each tool calls the API:
+
+- `get_lettuce_prices` calls `GET /v1/prices` without a token.
+- Protected tools exchange the caller's token through OBO and call the API.
+  The exchange is a `POST https://comolechuga-dev.us.auth0.com/oauth/token`
+  (JSON) with:
+  - `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
+  - `subject_token_type=urn:ietf:params:oauth:token-type:access_token`
+  - `requested_token_type=urn:ietf:params:oauth:token-type:access_token`
+  - `audience=https://api.comolechuga.cl`
+  - `scope=<tool scope>`
+  - `client_id` and `client_secret` (from Secret Manager, through the
+    Cloud Run env)
+- Exchanged tokens are cached in memory per `(sub, scope)` until 60 s before
+  `exp`.
+- API `401` or `403` responses map to the same tool challenge as a missing
+  scope.
+
+## 10. Repository conventions
+
+- `README.md`, `infra/` (Terraform, backend prefix = repo name),
+  `.github/workflows/deploy.yml`, and `.claude/CLAUDE.md`. That file says all
+  code, comments, docs and commits are in English.
+- Commits end with the `Co-Authored-By` trailer used in this project.
+- Every service has unit tests that run in CI before deploy, and a local
+  development setup (`docker compose` or `npm run dev`) documented in its
+  README.
+
+## 11. Rollout order
+
+1. `platform`: bootstrap apply from a laptop (the only local apply), then its
+   CI takes over. At this point the old `public-chatgpt-app` infrastructure is
+   destroyed. The org policy, Auth0 tenant settings and connections move into
+   `platform`.
+2. `api`, `web` and `mcp` run in parallel. `mcp` and `web` need the API
+   resource server `https://api.comolechuga.cl` to exist before their grants
+   can apply. `api` publishes it in its first deploy.
+3. End-to-end checks: web → api, mcp → OBO → api, and MCP Inspector against
+   production in `mcp-spec` mode (local only). Then a person registers the app
+   in ChatGPT.
