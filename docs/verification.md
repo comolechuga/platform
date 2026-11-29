@@ -53,7 +53,24 @@ This confirms that:
 The DNS cutover to the dedicated edge happened after both new certificates
 were ACTIVE. The web, the API and the `www` redirect kept serving throughout.
 
-## 3. Other checks
+## 3. FastAPI API and Swagger UI sign-in
+
+After the FastAPI rewrite
+([decision 13](decisions.md#13-the-api-follows-fastapis-defaults)) and the
+Swagger UI sign-in ([decision 14](decisions.md#14-swagger-ui-can-sign-in-and-call-the-api)):
+
+| Time | Event | Source |
+|---|---|---|
+| 21:45:37 | Login on the SPA; `GET /v1/orders` 200 and `POST /v1/orders` 201 with the SPA `client_id` | Auth0, API |
+| 21:46:00 | The order is stored with snake_case fields; unit price and total match the reference table | Firestore |
+| 22:06:08 | Login from `/docs` (`comolechuga-api-docs`, authorization code + PKCE) with only `orders:read` selected | Auth0 |
+| 22:06:24 | `GET /v1/orders` 200 from Swagger UI, `client_id` = docs client | API |
+| 22:06:43 | `POST /v1/orders` 403 with the same token: a valid token without `orders:write` | API |
+
+The last row is the first production check of a missing scope (`403
+insufficient_scope`) with a real token. Before, only unit tests covered it.
+
+## 4. Other checks
 
 - **Web:**
   - Cache headers: `index.html` is `no-cache`, and hashed assets are
@@ -72,7 +89,7 @@ were ACTIVE. The web, the API and the `www` redirect kept serving throughout.
 - **CI:** the identity pool rejects any other organization or actor by design.
   Every apply after the bootstrap ran in GitHub Actions.
 
-## 4. Not verified
+## 5. Not verified
 
 - **Scope narrowing in OBO.** It is unknown whether Auth0 refuses an exchange
   for `orders:write` when the subject token carries only `orders:read`.
@@ -80,7 +97,10 @@ were ACTIVE. The web, the API and the `www` redirect kept serving throughout.
   occur, and Auth0 logs do not record exchanged scopes.
 - **Step-up in ChatGPT** (a protected tool needing a scope the user has not
   granted). For the same reason it never triggered. It is covered by unit
-  tests only.
+  tests only. The API's own 403 for a missing scope was verified from
+  Swagger UI (section 3).
+- **The MCP against the FastAPI API.** The MCP maps the new response format,
+  but the ChatGPT flow was not repeated after the rewrite.
 - **Long web sessions with refresh token rotation.** Only the first 15 minutes
   of a session were exercised.
 - **OpenAI domain verification** (`/.well-known/openai-apps-challenge`). The
