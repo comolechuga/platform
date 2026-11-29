@@ -104,6 +104,7 @@ resource "auth0_client_grant" "terraform_ci" {
   scopes = [
     "read:tenant_settings", "update:tenant_settings",
     "read:connections", "create:connections", "update:connections", "delete:connections",
+    "read:connections_options", "update:connections_options",
     "read:clients", "create:clients", "update:clients", "delete:clients",
     "read:client_keys", "update:client_keys",
     "read:client_credentials", "create:client_credentials", "update:client_credentials", "delete:client_credentials",
