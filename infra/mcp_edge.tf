@@ -38,8 +38,9 @@ resource "google_network_security_server_tls_policy" "mcp" {
   description = "Request a client certificate and forward the verdict to the MCP."
 
   mtls_policy {
-    client_validation_mode         = "ALLOW_INVALID_OR_MISSING_CLIENT_CERT"
-    client_validation_trust_config = google_certificate_manager_trust_config.openai_connectors.id
+    client_validation_mode = "ALLOW_INVALID_OR_MISSING_CLIENT_CERT"
+    # The API stores the project number; using the ID would cause a perpetual diff.
+    client_validation_trust_config = "projects/${var.project_number}/locations/global/trustConfigs/${google_certificate_manager_trust_config.openai_connectors.name}"
   }
 }
 

@@ -14,5 +14,6 @@ locals {
 
   # Hosts served by the shared edge. The MCP has its own edge with mTLS
   # (mcp_edge.tf) so that the client certificate request never reaches browsers.
-  main_hosts = { for name, host in local.hosts : name => host if name != "mcp" }
+  main_hosts        = { for name, host in local.hosts : name => host if name != "mcp" }
+  main_run_services = setsubtract(local.run_services, ["mcp"])
 }

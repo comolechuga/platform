@@ -117,14 +117,14 @@ resource "google_compute_url_map" "https" {
   }
 
   dynamic "host_rule" {
-    for_each = local.run_services
+    for_each = local.main_run_services
     content {
       hosts        = [local.hosts[host_rule.key]]
       path_matcher = host_rule.key
     }
   }
   dynamic "path_matcher" {
-    for_each = local.run_services
+    for_each = local.main_run_services
     content {
       name            = path_matcher.key
       default_service = google_compute_backend_service.run[path_matcher.key].id
@@ -132,30 +132,9 @@ resource "google_compute_url_map" "https" {
   }
 }
 
-# The name changes with the domain list so a new certificate is created
-# before the old one is removed.
-resource "random_id" "certificate" {
-  byte_length = 2
-  keepers = {
-    domains = join(",", sort(values(local.hosts)))
-  }
-}
-
-resource "google_compute_managed_ssl_certificate" "edge" {
-  name = "edge-${random_id.certificate.hex}"
-
-  managed {
-    domains = sort(values(local.hosts))
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-# Certificate for the shared edge only (without the MCP host). It is attached
-# next to the previous certificate until it is ACTIVE, then the previous one is
-# removed, so web and api never serve without a valid certificate.
+# Certificate for the shared edge. The name changes with the domain list; to
+# change domains without downtime, attach the new certificate next to the old
+# one, wait until it is ACTIVE, then remove the old one.
 resource "random_id" "certificate_main" {
   byte_length = 2
   keepers = {
@@ -176,12 +155,9 @@ resource "google_compute_managed_ssl_certificate" "main" {
 }
 
 resource "google_compute_target_https_proxy" "edge" {
-  name    = "edge-https"
-  url_map = google_compute_url_map.https.id
-  ssl_certificates = [
-    google_compute_managed_ssl_certificate.main.id,
-    google_compute_managed_ssl_certificate.edge.id,
-  ]
+  name             = "edge-https"
+  url_map          = google_compute_url_map.https.id
+  ssl_certificates = [google_compute_managed_ssl_certificate.main.id]
 }
 
 resource "google_compute_global_forwarding_rule" "https" {
@@ -217,6 +193,7 @@ resource "google_compute_global_forwarding_rule" "http" {
 }
 
 # --- DNS: only the PoC hosts; the zone and email records are manual --------
+# The MCP host points to its own edge (mcp_edge.tf).
 
 resource "google_dns_record_set" "edge" {
   for_each = local.hosts
@@ -226,5 +203,7 @@ resource "google_dns_record_set" "edge" {
   name         = "${each.value}."
   type         = "A"
   ttl          = 300
-  rrdatas      = [google_compute_global_address.edge.address]
+  rrdatas = [
+    each.key == "mcp" ? google_compute_global_address.mcp.address : google_compute_global_address.edge.address
+  ]
 }
