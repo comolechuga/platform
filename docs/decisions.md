@@ -263,3 +263,35 @@ There are two deliberate deviations:
   orders were deleted (the data is invented).
 - The MCP's tools keep their camelCase schemas: the MCP maps the API's fields,
   so ChatGPT saw no change.
+
+## 14. Swagger UI can sign in and call the API
+
+**Context.** FastAPI generates an interactive console at `/docs`. With a
+real OAuth flow, a developer can sign in and call the API as themselves
+without copying tokens by hand.
+
+**Choice.**
+- The OpenAPI security scheme is Auth0's authorization code flow
+  (`OAuth2AuthorizationCodeBearer`), with the two scopes.
+- Swagger UI signs in as its own first-party public client,
+  `comolechuga-api-docs`: PKCE, no secret, no refresh token. It has an
+  explicit grant to the API, like every other client. Self-registered
+  clients (CIMD/DCR) still cannot get API tokens.
+- The client and its grant live in the `api` repository, because the API
+  serves the page (decision 3: a client's grant lives with the client).
+- Swagger UI and ReDoc are served from the API with pinned versions, not
+  from FastAPI's default CDN. The page holds the user's access token, so a
+  compromised third-party script on `api.comolechuga.cl` could read it. The
+  validator badge and Google Fonts are turned off for the same reason.
+
+**Consequences.**
+- It is not a new trust path. The API applies the same checks to these
+  tokens, and a user can only do what they could already do with their own
+  token.
+- "Try it out" acts on production data. That is acceptable here because the
+  data is invented. A real system would enable sign-in on `/docs` only
+  outside production.
+- Orders placed from `/docs` carry the docs client id, and the web app
+  labels them **Documentación de la API**.
+- Upgrading Swagger UI or ReDoc means downloading the files again and checking
+  their npm integrity (`api/app/static/README.md`).

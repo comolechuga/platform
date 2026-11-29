@@ -62,7 +62,7 @@ Principles:
 | Repo | Owns |
 |---|---|
 | `platform` | Org policy override; Workload Identity Federation; CI and runtime service accounts and their IAM; Artifact Registry; Auth0 tenant settings, connections and the CI machine-to-machine client; load balancer, certificate, static IP, web bucket, serverless NEGs; DNS records for the PoC hosts |
-| `api` | Cloud Run service `api`; Firestore database; Auth0 resource server `https://api.comolechuga.cl` and its scopes |
+| `api` | Cloud Run service `api`; Firestore database; Auth0 resource server `https://api.comolechuga.cl` and its scopes; the Auth0 client of its Swagger UI (`comolechuga-api-docs`) and that client's grant |
 | `web` | SPA build and upload to the web bucket; Auth0 SPA client and its grant to the API |
 | `mcp` | Cloud Run service `mcp`; Auth0 resource server `https://mcp.comolechuga.cl/mcp`, its default third-party grant, the OBO Custom API client, its grant to the API, and its secret in Secret Manager |
 
@@ -242,6 +242,7 @@ client secrets. This is acceptable because only gchaperon can trigger CI.
 | Client `terraform-ci` (M2M to Management API) | platform | Secret goes into GitHub Actions secrets of all four repos |
 | Resource server `https://api.comolechuga.cl` | api | Scopes `orders:read`, `orders:write`. RS256, `token_dialect = rfc9068_profile`, `token_lifetime = 900`, `allow_offline_access = true` (the SPA uses rotating refresh tokens), `skip_consent_for_verifiable_first_party_clients = true`, `subject_type_authorization { user = require_client_grant, client = deny_all }` |
 | SPA client `comolechuga-web` + user grant to the API (`orders:read orders:write`) | web | First-party, `app_type = spa`, PKCE, callbacks/logout/web origins `https://comolechuga.cl` and `http://localhost:5173`, refresh token rotation |
+| SPA client `comolechuga-api-docs` (Swagger UI at `/docs`) + user grant to the API (`orders:read orders:write`) | api | First-party, `app_type = spa`, PKCE, no secret, `grant_types = ["authorization_code"]` (no refresh token), callbacks `https://api.comolechuga.cl/docs/oauth2-redirect` and `http://localhost:8081/docs/oauth2-redirect`, web origins the same two origins. The web app reads its client id from the api state to label orders |
 | Resource server `https://mcp.comolechuga.cl/mcp` (+ `http://localhost:8080/mcp` for local dev) | mcp | Same scopes, `token_lifetime = 3600`, `allow_offline_access = true`, consent shown to third parties, default grant `default_for = third_party_clients` |
 | Custom API client `comolechuga-mcp-obo` (`app_type = resource_server`, `resource_server_identifier = https://mcp.comolechuga.cl/mcp`, `token_exchange.allow_any_profile_of_type = ["on_behalf_of_token_exchange"]`, `token_endpoint_auth_method = client_secret_post`) + user grant to the API (`orders:read orders:write`) | mcp | Secret stored in Secret Manager secret `mcp-obo-client-secret` |
 
@@ -261,7 +262,13 @@ defaults, so its documentation reads like the FastAPI docs
   `{"detail": [{"type", "loc", "msg", "input", ...}]}`.
 - Clients branch on the HTTP status, never on the text of `detail`.
 - The generated OpenAPI 3.1 document is at `GET /openapi.json`, with
-  Swagger UI at `/docs` and ReDoc at `/redoc` (all public).
+  Swagger UI at `/docs` and ReDoc at `/redoc` (all public). Their assets are
+  served from the API, not from a CDN.
+- The OpenAPI security scheme is Auth0's authorization code flow with the
+  two scopes. Swagger UI signs in with it as the first-party public client
+  `comolechuga-api-docs`: PKCE, no secret, no refresh token, callback
+  `https://api.comolechuga.cl/docs/oauth2-redirect`
+  ([decision 14](decisions.md#14-swagger-ui-can-sign-in-and-call-the-api)).
 
 Authentication: `Authorization: Bearer <JWT>`. The API verifies:
 
