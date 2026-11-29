@@ -103,9 +103,10 @@ resource "google_compute_url_map" "https" {
   }
   path_matcher {
     name = "www"
+    # No https_redirect: the request is already HTTPS, and setting it makes
+    # the load balancer add an explicit ":443" to the Location header.
     default_url_redirect {
       host_redirect          = local.hosts.web
-      https_redirect         = true
       redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
       strip_query            = false
     }
