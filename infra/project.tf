@@ -19,3 +19,16 @@ resource "google_artifact_registry_repository" "services" {
   format        = "DOCKER"
   description   = "Container images of the PoC services: <registry>/<service>:<git sha>."
 }
+
+# The organization enforces public access prevention on buckets. The SPA
+# bucket must be publicly readable through the load balancer's backend bucket.
+resource "google_org_policy_policy" "allow_public_buckets" {
+  name   = "projects/${var.project_id}/policies/storage.publicAccessPrevention"
+  parent = "projects/${var.project_id}"
+
+  spec {
+    rules {
+      enforce = "FALSE"
+    }
+  }
+}

@@ -17,6 +17,8 @@ resource "random_id" "web_bucket" {
 }
 
 resource "google_storage_bucket" "web" {
+  depends_on = [google_org_policy_policy.allow_public_buckets]
+
   name                        = "comolechuga-web-${random_id.web_bucket.hex}"
   location                    = upper(var.region)
   uniform_bucket_level_access = true
@@ -35,7 +37,10 @@ resource "google_storage_bucket_iam_member" "web_public" {
   role   = "roles/storage.objectViewer"
   member = "allUsers"
 
-  depends_on = [google_org_policy_policy.allow_public_members]
+  depends_on = [
+    google_org_policy_policy.allow_public_members,
+    google_org_policy_policy.allow_public_buckets,
+  ]
 }
 
 resource "google_compute_backend_bucket" "web" {

@@ -19,9 +19,10 @@ who owns what, the shared constants, the API contract and the CI model.
 
 `infra/` contains the following:
 
-- **Project policy:** the org policy override that allows `allUsers`, which the
-  load balancer → Cloud Run path and the public web bucket need, plus the
-  Artifact Registry repository `services`.
+- **Project policy:** org policy overrides that allow `allUsers`
+  (`iam.allowedPolicyMemberDomains`) and public buckets
+  (`storage.publicAccessPrevention`). The load balancer → Cloud Run path and the
+  public web bucket need them. Also the Artifact Registry repository `services`.
 - **Identity:** the Workload Identity pool `github` and provider `github`. Only
   workflow runs from the `comolechuga` organization started by `gchaperon` get
   credentials, and each repository can impersonate only its `ci-<repo>`
