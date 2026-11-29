@@ -334,3 +334,31 @@ way to keep public tools next to protected ones.
   the MCP message is being handled, so it is a tool error asking to sign in
   again. With both scopes required up front, it should not occur.
 - Step-up (decision 11's open question) no longer applies to the MCP.
+
+## 16. The website is a Svelte single-page app
+
+**Context.** The website was a React SPA. For three pages that call the API
+and show loading, a result or an error, most of the code was state plumbing.
+
+**Options.**
+- **htmx with a server that renders HTML** (FastAPI + Jinja2). Tokens would
+  stay on the server, but it adds a Cloud Run service and moves the website
+  off the bucket.
+- **Vue 3.** It has an official Auth0 SDK and router, but loading states are
+  still written by hand in the script.
+- **Svelte 5 with SvelteKit 3 in SPA mode.** `{#await}` shows a promise's
+  loading, result and error directly in the template.
+
+**Choice.** Svelte 5 and SvelteKit 3 (`ssr = false`, `adapter-static` with an
+`index.html` fallback), following SvelteKit's current conventions. Hosting,
+the Auth0 SPA client and token storage (decision 12) are unchanged.
+
+**Consequences.**
+- There is no official Auth0 SDK for Svelte. `src/lib/session.svelte.ts`
+  wraps Auth0's official SPA library (`@auth0/auth0-spa-js`).
+- SvelteKit's `csp` option writes the policy `<meta>` tag with the hash of
+  its inline bootstrap script. Its route announcer needs one allowed style
+  attribute hash.
+- TypeScript stays at 6.x until SvelteKit and svelte-check support 7.
+- The code is about 20% smaller (about 900 lines instead of about 1,120,
+  without tests).

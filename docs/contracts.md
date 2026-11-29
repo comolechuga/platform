@@ -92,7 +92,7 @@ Not managed by Terraform:
 | GitHub org | `comolechuga` (id `362752032`) |
 | Only CI actor | `gchaperon` (id `21991723`) |
 | Terraform | `>= 1.9` (CI pins 1.15.x); providers `hashicorp/google ~> 7.0`, `auth0/auth0 ~> 1.63` |
-| Runtime | `api`: Python 3.14, FastAPI. `mcp`: Python 3.14, FastMCP. `web`: Node.js 24, TypeScript, React |
+| Runtime | `api`: Python 3.14, FastAPI. `mcp`: Python 3.14, FastMCP. `web`: Node.js 24, TypeScript, Svelte 5 + SvelteKit 3 (SPA mode) |
 
 ## 4. Hosts and routing
 
