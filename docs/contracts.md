@@ -312,6 +312,17 @@ The difference is that the MCP holds no data. Each tool calls the API:
   `exp`.
 - API `401` or `403` responses map to the same tool challenge as a missing
   scope.
+- Failure classification (learned in implementation):
+  - **Sign-in challenge** (the user must re-link): API `401`/`403`, or an
+    exchange refused because of the subject token (`400`, for example
+    "Failed to verify access token").
+  - **Plain "unavailable" tool error** (server-side problem, re-linking
+    would not help): a token endpoint `401 access_denied`, which Auth0
+    returns for wrong OBO client credentials, `5xx`, network errors, or
+    missing OBO configuration.
+- In `mcp-spec` mode, a refusal that happens after dispatch (exchange or API)
+  is a tool error, not HTTP 401/403, because the HTTP response has already
+  started.
 
 ## 10. Repository conventions
 
