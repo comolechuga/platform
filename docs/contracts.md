@@ -9,11 +9,11 @@ The PoC shows an application with an existing API and web frontend exposing
 the same capabilities to an agentic surface (ChatGPT) through an MCP server,
 with three access levels:
 
-| Capability | Auth |
-|---|---|
-| Search prices by city | Public |
-| List my orders | Signed in (`orders:read`) |
-| Create an order | Signed in (`orders:write`) |
+| Capability | Website and API | ChatGPT (MCP) |
+|---|---|---|
+| Search prices by city | Public | Signed in (the MCP requires sign-in for everything) |
+| List my orders | Signed in (`orders:read`) | Signed in |
+| Create an order | Signed in (`orders:write`) | Signed in |
 
 Design rationale: [decisions.md](decisions.md). Verified behaviour:
 [verification.md](verification.md).
@@ -400,8 +400,8 @@ Failures are tool errors (`isError: true`):
   code, comments, docs and commits are in English.
 - Commits end with the `Co-Authored-By` trailer used in this project.
 - Every service has unit tests that run in CI before deploy, and a local
-  development setup (`docker compose`, `npm run dev` or `fastapi dev`) documented in its
-  README.
+  development setup (`docker compose`, `npm run dev`, `fastapi dev` or
+  `uvicorn --reload`) documented in its README.
 
 ## 11. Rollout order
 
@@ -412,6 +412,6 @@ Failures are tool errors (`isError: true`):
 2. `api`, `web` and `mcp` run in parallel. `mcp` and `web` need the API
    resource server `https://api.comolechuga.cl` to exist before their grants
    can apply. `api` publishes it in its first deploy.
-3. End-to-end checks: web → api, mcp → OBO → api, and MCP Inspector against
-   production in `mcp-spec` mode (local only). Then a person registers the app
-   in ChatGPT.
+3. End-to-end checks: web → api, mcp → OBO → api, and the MCP Inspector
+   against a local MCP server, which signs in exactly as ChatGPT does. Then a
+   person registers the app in ChatGPT (auth method "OAuth").

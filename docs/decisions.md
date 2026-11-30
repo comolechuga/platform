@@ -264,8 +264,9 @@ There are two deliberate deviations:
   learning local conventions.
 - The web app and the MCP had to change at the same time, and the existing
   orders were deleted (the data is invented).
-- The MCP's tools keep their camelCase schemas: the MCP maps the API's fields,
-  so ChatGPT saw no change.
+- At first the MCP's tools kept their camelCase schemas by mapping the API's
+  fields. The FastMCP rewrite (decision 15) dropped the mapping, and the tools
+  now return the API's types as they are.
 
 ## 14. Swagger UI can sign in and call the API
 

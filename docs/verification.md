@@ -1,7 +1,8 @@
 # Verification
 
-This page records what was verified in production on 2026-11-29 and what was
-not. The evidence comes from Cloud Run logs (`api`, `mcp`), Auth0 tenant logs
+This page records what was verified in production on 2026-11-29 and 30 and
+what was not. Sections 1 and 2 describe the first version (TypeScript, tag
+`poc-v1-typescript`); section 3 describes the current one. The evidence comes from Cloud Run logs (`api`, `mcp`), Auth0 tenant logs
 and Firestore. All times are UTC.
 
 ## 1. Two channels, one API, one user
@@ -85,8 +86,35 @@ CLI called it, with no client-specific setup:
   shows that searches are now attributed to the user.
 
 After the deploy, the production endpoint returns the metadata, and a request
-without ChatGPT's client certificate gets `403`. ChatGPT itself was not tested
-yet.
+without ChatGPT's client certificate gets `403`.
+
+### ChatGPT against the FastMCP server
+
+The ChatGPT app was switched to the auth method "OAuth".
+
+| Time | Event | Result |
+|---|---|---|
+| 22:52:52 | OpenAI's setup check (`aiohttp`, no client certificate): `POST /mcp`, then the metadata | `403` from the mTLS check, metadata `200`; the setup continued |
+| 22:53:13 | Login by ChatGPT when connecting the app | Auth0 `s`, then the code exchange |
+| 22:53:18 | ChatGPT's MCP requests (`openai-mcp/1.0.0`) | `allowed: true, reason: chatgpt` |
+| 22:54:09 | `list_lettuce_orders`: OBO exchange succeeded, then `GET /v1/orders` | Tool error "unavailable": the API was cold and took ~10 s, the MCP's timeout |
+| 22:56:43 | `list_lettuce_orders` again, after the fix | API `200` in 107 ms, `actor_chain` ends at `https://chatgpt.com/oauth/client.json` |
+
+The fix: the MCP waits up to 30 s for the API, the API's startup probe runs
+every second instead of every 10 s, both services get startup CPU boost, and
+both keep one warm instance (`min_instance_count = 1`, CPU only during
+requests).
+
+### Website in Svelte
+
+After the Svelte rewrite (decision 16):
+
+- A headless Chromium against production loaded prices from the API, used the
+  city chips and navigation, showed the sign-in gate on a deep link to
+  `/pedidos/nuevo`, and redirected to Auth0's login, with no console errors
+  (including Content Security Policy violations).
+- A signed-in session listed orders (`GET /v1/orders` 200 with the SPA's
+  `client_id`, 2026-11-30 00:28–00:29).
 
 ## 4. Other checks
 
@@ -113,13 +141,14 @@ yet.
   for `orders:write` when the subject token carries only `orders:read`.
   ChatGPT requests all advertised scopes at sign-in, so the case did not
   occur, and Auth0 logs do not record exchanged scopes.
-- **Step-up in ChatGPT** (a protected tool needing a scope the user has not
-  granted). For the same reason it never triggered. It is covered by unit
-  tests only. The API's own 403 for a missing scope was verified from
+- **Step-up in ChatGPT.** It never triggered in the first version, and it no
+  longer applies: the FastMCP server requires both scopes at sign-in
+  (decision 15). The API's own 403 for a missing scope was verified from
   Swagger UI (section 3).
-- **ChatGPT against the FastMCP server.** It was verified locally with the MCP
-  Inspector only. The ChatGPT app has to be switched to the auth method
-  "OAuth" first.
+- **Creating orders with the current versions.** After the FastMCP and Svelte
+  rewrites, orders were only listed from ChatGPT and the website. Creating
+  one is covered by tests, and it worked from the website at 22:21 with the
+  React version and the FastAPI API.
 - **Long web sessions with refresh token rotation.** Only the first 15 minutes
   of a session were exercised.
 - **OpenAI domain verification** (`/.well-known/openai-apps-challenge`). The
