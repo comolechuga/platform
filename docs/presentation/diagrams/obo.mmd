@@ -1,0 +1,21 @@
+sequenceDiagram
+  actor U as Person
+  participant C as ChatGPT
+  participant M as MCP server
+  participant A as Auth0
+  participant API as API
+
+  C->>M: call a tool (no token)
+  M-->>C: 401: sign in at Auth0, for this resource
+  C->>A: register itself, then sign in
+  U->>A: log in and consent
+  A-->>C: token for the MCP (audience = MCP)
+  C->>M: call a tool + token for the MCP
+  M->>M: verify token: issuer, audience, scopes
+  M->>A: exchange: this user, for the API, scope orders:read
+  A-->>M: token for the API (same user, act = MCP on behalf of ChatGPT)
+  M->>API: GET /v1/orders + token for the API
+  API->>API: verify token, scope, ownership
+  API-->>M: the user's orders
+  M-->>C: tool result
+  Note over M,API: The ChatGPT token never reaches the API

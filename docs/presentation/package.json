@@ -1,0 +1,14 @@
+{
+  "name": "comolechuga-presentation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "diagrams": "for f in diagrams/*.mmd; do mmdc -q -i \"$f\" -o \"${f%.mmd}.svg\" -c diagrams/mermaid.json -p diagrams/puppeteer.json -b transparent; done",
+    "build": "npm run diagrams && rm -rf dist && mkdir -p dist/diagrams && cp diagrams/*.svg logo.png dist/ && mv dist/*.svg dist/diagrams/ && marp --no-stdin slides.md --html --theme theme.css -o dist/index.html && marp --no-stdin slides.md --html --theme theme.css --pdf --allow-local-files -o dist/comolechuga-architecture.pdf",
+    "serve": "marp --no-stdin --server --html --theme theme.css ."
+  },
+  "devDependencies": {
+    "@marp-team/marp-cli": "4.5.1",
+    "@mermaid-js/mermaid-cli": "12.2.0"
+  }
+}

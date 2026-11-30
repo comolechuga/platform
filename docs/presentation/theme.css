@@ -1,0 +1,66 @@
+/* @theme comolechuga */
+/* The website's palette, derived from the lettuce icon. */
+@import "default";
+
+:root {
+  --leaf-pale: #d7eac7;
+  --leaf-wash: #eef6e6;
+  --leaf-dark: #4a6435;
+  --primary: #2f5a1e;
+  --ink: #1b2414;
+  --muted: #55624b;
+  --bg: #f6faf1;
+  --border: #d5e2c8;
+  --amber-wash: #fdf0d8;
+}
+
+section {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 28px;
+  padding: 56px 72px;
+  line-height: 1.45;
+}
+
+h1, h2 { color: var(--primary); letter-spacing: -0.02em; }
+h1 { font-size: 1.9em; margin-bottom: 0.3em; }
+h2 { font-size: 1.35em; margin-bottom: 0.6em; border-bottom: 3px solid var(--leaf-pale); padding-bottom: 0.2em; }
+strong { color: var(--primary); }
+a { color: var(--primary); }
+code { background: var(--leaf-wash); color: var(--ink); border-radius: 6px; padding: 0.05em 0.3em; font-size: 0.9em; }
+ul, ol { margin-top: 0.3em; }
+li { margin: 0.25em 0; }
+li::marker { color: var(--leaf-dark); }
+
+table { font-size: 0.8em; border-collapse: collapse; }
+th { background: var(--leaf-wash); color: var(--primary); }
+th, td { border: 1px solid var(--border); padding: 0.35em 0.7em; }
+
+blockquote {
+  border-left: 6px solid var(--leaf-dark);
+  background: var(--leaf-wash);
+  color: var(--ink);
+  padding: 0.5em 1em;
+  margin: 0.6em 0;
+}
+
+footer { color: var(--muted); font-size: 0.55em; }
+header { color: var(--muted); font-size: 0.55em; }
+section::after { color: var(--muted); font-size: 0.55em; }
+
+.ref { color: var(--muted); font-size: 0.6em; position: absolute; bottom: 56px; left: 72px; right: 72px; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2em; }
+.diagram { height: 70%; }
+.diagram p { width: 100%; height: 100%; margin: 0; }
+.diagram img { width: 100%; height: 100%; object-fit: contain; }
+
+section.title {
+  justify-content: center;
+  background: linear-gradient(135deg, var(--bg) 60%, var(--leaf-pale));
+}
+section.title img { width: 120px; }
+section.title h1 { font-size: 2.1em; }
+section.title p { color: var(--muted); }
+
+section.lead h2 { border: none; }

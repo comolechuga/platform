@@ -1,0 +1,13 @@
+flowchart LR
+  dev(["Push to main"])
+  gh["GitHub Actions<br/>tests, build, Terraform"]
+  wif["Workload Identity Federation<br/>only this org AND this person"]
+  sa["CI service account<br/>one per repository"]
+  gcp[("Google Cloud")]
+  auth0[("Auth0")]
+
+  dev --> gh
+  gh -- "short-lived identity token" --> wif
+  wif -- "temporary credentials, no keys" --> sa
+  sa -- "least privilege" --> gcp
+  gh -- "client credentials (secret)" --> auth0

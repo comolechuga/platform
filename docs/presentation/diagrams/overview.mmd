@@ -1,0 +1,30 @@
+flowchart LR
+  subgraph clients ["Clients"]
+    direction TB
+    browser["Website<br/>in the browser"]
+    docs["API docs<br/>Swagger UI"]
+    chatgpt["ChatGPT"]
+  end
+
+  subgraph gcp ["Google Cloud"]
+    direction LR
+    lb1["Load balancer"]
+    bucket[("Static site")]
+    api["API"]
+    db[("Orders")]
+    lb2["Load balancer<br/>mutual TLS"]
+    mcp["MCP server"]
+  end
+
+  auth0{{"Auth0<br/>sign-in, scopes,<br/>token exchange"}}
+
+  browser --> lb1
+  docs --> lb1
+  lb1 --> bucket
+  lb1 --> api
+  api --> db
+  chatgpt --> lb2
+  lb2 --> mcp
+  mcp -- "token for the API" --> api
+  clients -. "sign in" .-> auth0
+  mcp -. "exchange token" .-> auth0

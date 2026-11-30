@@ -1,0 +1,30 @@
+{
+  "theme": "base",
+  "themeVariables": {
+    "fontFamily": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif",
+    "fontSize": "18px",
+    "primaryColor": "#eef6e6",
+    "primaryBorderColor": "#4a6435",
+    "primaryTextColor": "#1b2414",
+    "secondaryColor": "#f3e6f0",
+    "tertiaryColor": "#ffffff",
+    "lineColor": "#55624b",
+    "clusterBkg": "#f6faf1",
+    "clusterBorder": "#d5e2c8",
+    "actorBkg": "#eef6e6",
+    "actorBorder": "#4a6435",
+    "noteBkgColor": "#fdf0d8",
+    "noteBorderColor": "#8a5300"
+  },
+  "flowchart": {
+    "curve": "basis",
+    "padding": 12,
+    "wrappingWidth": 300,
+    "nodeSpacing": 40,
+    "rankSpacing": 60
+  },
+  "sequence": {
+    "mirrorActors": false,
+    "showSequenceNumbers": true
+  }
+}

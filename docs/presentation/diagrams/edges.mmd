@@ -1,0 +1,23 @@
+flowchart LR
+  internet(["Browsers, any client"])
+  chatgpt(["ChatGPT<br/>with OpenAI's client certificate"])
+
+  subgraph shared ["comolechuga.cl, api.comolechuga.cl"]
+    lb1["Load balancer<br/>regular HTTPS"]
+  end
+  subgraph dedicated ["mcp.comolechuga.cl"]
+    lb2["Load balancer<br/>checks the certificate chain"]
+  end
+
+  bucket[("Static site")]
+  api["API<br/>reachable only via the load balancer"]
+  mcp["MCP server<br/>checks the certificate name"]
+  denied["403"]
+
+  internet --> lb1
+  lb1 --> bucket
+  lb1 --> api
+  chatgpt --> lb2
+  lb2 -- "verdict in headers it controls" --> mcp
+  internet -.-> lb2
+  mcp -. "no valid certificate" .-> denied
