@@ -186,10 +186,14 @@ them, so service CI never needs IAM admin rights.
 
 - Every repository commits straight to `main`. There are no pull requests and
   no approvals.
+- The `deploy` workflows of `platform`, `api`, `web` and `mcp` are currently
+  disabled in GitHub, so a push does not deploy. The next item describes what
+  happens when they are enabled.
 - `.github/workflows/deploy.yml` runs on every push to `main` (plus
   `workflow_dispatch`). It runs tests, then builds and pushes the image
-  (api, mcp), then runs `terraform apply -auto-approve` in `infra/`. The
-  latest commit on `main` is what runs in production.
+  (api, mcp), then runs `terraform apply -auto-approve` in `infra/`. While
+  the workflows are enabled, the latest commit on `main` is what runs in
+  production.
 - Authentication uses Workload Identity Federation, with no keys. These values
   are not secrets and are hardcoded in the workflows:
 
